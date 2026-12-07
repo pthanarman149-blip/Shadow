@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Ultron AI</string>
+    <string name="nav_hud">HUD</string>
+    <string name="nav_god_mode">God Mode</string>
+    <string name="nav_cerebro">Cerebro</string>
+    <string name="nav_arsenal">Arsenal</string>
+    <string name="accessibility_service_description">Ultron AI Full Phone Control: Executes your explicit voice and text commands to tap, scroll, type, launch apps, and navigate Android screens hands-free.</string>
+</resources>

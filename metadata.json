@@ -1,0 +1,6 @@
+{
+  "name": "Ultron AI",
+  "description": "Mobile-optimized autonomous AI assistant with holographic 60 FPS HUD, neural memory graph, voice DSP, coding God Mode, and mobile tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
