@@ -34,10 +34,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -57,8 +54,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.configureAppCheck
-import com.example.data.local.LocalAuthRepository
-import com.example.data.local.LocalAuthSession
 import com.example.domain.HudMode
 import com.example.domain.VoiceLanguageMode
 import com.example.ui.UltronViewModel
@@ -68,13 +63,11 @@ import com.example.ui.components.UltronMenuSheet
 import com.example.ui.screens.AppearanceScreen
 import com.example.ui.screens.CerebroScreen
 import com.example.ui.screens.CommandDeckScreen
-import com.example.ui.screens.GateLoadingScreen
 import com.example.ui.screens.GodModeScreen
 import com.example.ui.screens.HomeConsoleScreen
 import com.example.ui.screens.OfflineModelsScreen
 import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.SettingsHubScreen
-import com.example.ui.screens.UltronSignInScreen
 import com.example.ui.theme.UltronCrimson
 import com.example.ui.theme.UltronFrost
 import com.example.ui.theme.UltronSteel
@@ -82,7 +75,6 @@ import com.example.ui.theme.UltronSurface
 import com.example.ui.theme.UltronSurfaceElevated
 import com.example.ui.theme.UltronTheme
 import com.example.ui.theme.UltronVoid
-import kotlinx.coroutines.launch
 
 const val ROUTE_HUD = "hud_console"
 const val ROUTE_GOD_MODE = "god_mode"
@@ -114,47 +106,22 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            val context = LocalContext.current
-            val scope = rememberCoroutineScope()
-            val localAuthRepo = remember(context) { LocalAuthRepository(context.applicationContext) }
-            val session by localAuthRepo.sessionFlow.collectAsStateWithLifecycle(initialValue = LocalAuthSession.Loading)
+            val ultronViewModel: UltronViewModel = viewModel()
+            val settings by ultronViewModel.settings.collectAsStateWithLifecycle()
+            val targetBrightness by ultronViewModel.windowBrightness.collectAsStateWithLifecycle()
             var showOpening3dSplash by rememberSaveable { mutableStateOf(true) }
 
-            UltronTheme {
+            LaunchedEffect(targetBrightness) {
+                if (targetBrightness in 0.05f..1.0f) {
+                    val lp = window.attributes
+                    lp.screenBrightness = targetBrightness
+                    window.attributes = lp
+                }
+            }
+
+            UltronTheme(appearance = settings.appearance) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    when (val current = session) {
-                        LocalAuthSession.Loading -> GateLoadingScreen()
-                        is LocalAuthSession.SignedOut -> UltronSignInScreen(
-                            authRepository = localAuthRepo,
-                            hasExistingAccounts = current.hasExistingAccounts
-                        )
-                        is LocalAuthSession.SignedIn -> {
-                            val account = current.account
-                            key(account.username) {
-                                val ultronViewModel: UltronViewModel = viewModel(key = account.username)
-                                val settings by ultronViewModel.settings.collectAsStateWithLifecycle()
-                                val targetBrightness by ultronViewModel.windowBrightness.collectAsStateWithLifecycle()
-
-                                LaunchedEffect(targetBrightness) {
-                                    if (targetBrightness in 0.05f..1.0f) {
-                                        val lp = window.attributes
-                                        lp.screenBrightness = targetBrightness
-                                        window.attributes = lp
-                                    }
-                                }
-
-                                UltronTheme(appearance = settings.appearance) {
-                                    UltronRootApp(
-                                        viewModel = ultronViewModel,
-                                        accountIdentity = "@${account.username} • ${account.email}",
-                                        onSignOut = {
-                                            scope.launch { localAuthRepo.signOut() }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    UltronRootApp(viewModel = ultronViewModel)
 
                     if (showOpening3dSplash) {
                         Ultron3dSplashOverlay(
@@ -169,9 +136,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun UltronRootApp(
-    viewModel: UltronViewModel,
-    accountIdentity: String,
-    onSignOut: () -> Unit
+    viewModel: UltronViewModel
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -547,9 +512,6 @@ private fun UltronRootApp(
     if (showMenuSheet) {
         UltronMenuSheet(
             accentColor = accentColor,
-            isAdmin = false,
-            userEmail = accountIdentity,
-            activeAccessCode = "",
             spokenRepliesEnabled = settings.autoSpeakReplies,
             onToggleSpokenReplies = viewModel::setAutoSpeak,
             onNavigate = { dest ->
@@ -566,8 +528,6 @@ private fun UltronRootApp(
                     MenuDestination.APPEARANCE -> navController.navigate(ROUTE_APPEARANCE)
                     MenuDestination.SETTINGS -> navController.navigate(ROUTE_SETTINGS)
                     MenuDestination.OFFLINE_MODELS -> navController.navigate(ROUTE_OFFLINE_MODELS)
-                    MenuDestination.ADMIN_PANEL -> Unit
-                    MenuDestination.SIGN_OUT -> onSignOut()
                     MenuDestination.EDIT_TOP_BAR -> {
                         val toggled = !settings.showTelemetryInTopBar
                         viewModel.setShowTelemetryInTopBar(toggled)

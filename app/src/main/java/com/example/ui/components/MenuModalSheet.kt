@@ -19,8 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -73,18 +71,13 @@ enum class MenuDestination {
     SETTINGS,
     DOCS,
     EDIT_TOP_BAR,
-    OFFLINE_MODELS,
-    ADMIN_PANEL,
-    SIGN_OUT
+    OFFLINE_MODELS
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UltronMenuSheet(
     accentColor: Color,
-    isAdmin: Boolean,
-    userEmail: String,
-    activeAccessCode: String,
     spokenRepliesEnabled: Boolean,
     onToggleSpokenReplies: (Boolean) -> Unit,
     onNavigate: (MenuDestination) -> Unit,
@@ -129,40 +122,6 @@ fun UltronMenuSheet(
 
             HorizontalDivider(color = UltronBorder.copy(alpha = 0.6f))
 
-            if (userEmail.isNotBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = userEmail,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accentColor,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (activeAccessCode.isNotBlank()) {
-                        Text(
-                            text = if (isAdmin) "Role: ADMIN OWNER" else "Unique ID: $activeAccessCode",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isAdmin) UltronAmber else UltronSteel
-                        )
-                    }
-                }
-                HorizontalDivider(color = UltronBorder.copy(alpha = 0.6f))
-            }
-
-            if (isAdmin) {
-                MenuRowItem(
-                    Icons.Default.AdminPanelSettings,
-                    "Admin Panel",
-                    "Generate Unique IDs & Control AI"
-                ) {
-                    onNavigate(MenuDestination.ADMIN_PANEL)
-                }
-                HorizontalDivider(color = UltronBorder.copy(alpha = 0.4f))
-            }
-
             MenuRowItem(Icons.AutoMirrored.Filled.Chat, "Chat", null) {
                 onNavigate(MenuDestination.CHAT)
             }
@@ -201,9 +160,6 @@ fun UltronMenuSheet(
             }
             MenuRowItem(Icons.Default.Edit, "Edit top bar", null) {
                 onNavigate(MenuDestination.EDIT_TOP_BAR)
-            }
-            MenuRowItem(Icons.AutoMirrored.Filled.Logout, "Sign Out", "Switch / Log out account") {
-                onNavigate(MenuDestination.SIGN_OUT)
             }
 
             HorizontalDivider(
