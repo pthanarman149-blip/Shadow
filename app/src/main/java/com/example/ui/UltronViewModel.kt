@@ -27,12 +27,14 @@ import com.example.data.local.MemoryNodeEntity
 import com.example.data.local.SynthesizedToolEntity
 import com.example.data.local.UltronPreferences
 import com.example.data.local.UltronSettings
+import com.example.data.remote.GlobalAiConfig
 import com.example.domain.AppearanceConfig
 import com.example.domain.CerebroMatch
 import com.example.domain.CerebroVectorEngine
 import com.example.domain.CodeLanguage
 import com.example.domain.CyberAuditResult
 import com.example.domain.DownloadedGgufModel
+import com.example.domain.GeminiVoiceActor
 import com.example.domain.GodModePreset
 import com.example.domain.HudMode
 import com.example.domain.HudStylePreset
@@ -45,6 +47,9 @@ import com.example.domain.PhoneActionPlan
 import com.example.domain.PhoneActionType
 import com.example.domain.PhoneTelemetry
 import com.example.domain.PlannedPhoneAction
+import com.example.domain.VoiceEngineProvider
+import com.example.domain.VoiceLanguageMode
+import com.example.domain.VoiceToneProfile
 import com.example.domain.WorkspacePreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -206,15 +211,29 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
     private val _phoneActionLogs = MutableStateFlow<List<PhoneActionLog>>(emptyList())
     val phoneActionLogs: StateFlow<List<PhoneActionLog>> = _phoneActionLogs.asStateFlow()
 
+    private val _remoteAiConfig = MutableStateFlow(GlobalAiConfig())
+    val remoteAiConfig: StateFlow<GlobalAiConfig> = _remoteAiConfig.asStateFlow()
+
+    private val _isAdminUser = MutableStateFlow(false)
+    val isAdminUser: StateFlow<Boolean> = _isAdminUser.asStateFlow()
+
+    private var lastShownWelcomeBanner: String = ""
+
     init {
         refreshInstalledApps()
         viewModelScope.launch {
             settings.collect { s ->
-                deepVocal.updateWarpSettings(s.voiceWarpEnabled, s.voiceWarpIntensity)
+                syncVocalSettings(s, _remoteAiConfig.value)
                 minoritySensors.setArmed(s.minorityGestureEnabled)
                 if (s.godModeEnabled && _activeHudMode.value == HudMode.COGNITION) {
                     _activeHudMode.value = HudMode.CODE
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            deepVocal.voiceStatusNotice.collect { notice ->
+                showBanner(notice)
             }
         }
 
@@ -251,6 +270,52 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissBanner() {
         _statusBanner.value = null
+    }
+
+    fun updateRemoteGovernance(config: GlobalAiConfig, isAdmin: Boolean) {
+        _remoteAiConfig.value = config
+        _isAdminUser.value = isAdmin
+        syncVocalSettings(settings.value, config)
+
+        if (!isAdmin && !config.allowPhoneControl && settings.value.fullPhoneControlEnabled) {
+            viewModelScope.launch { prefs.setFullPhoneControlEnabled(false) }
+        }
+        val banner = config.welcomeBanner.trim()
+        if (banner.isNotBlank() && banner != lastShownWelcomeBanner) {
+            lastShownWelcomeBanner = banner
+            showBanner(banner)
+        }
+    }
+
+    private fun syncVocalSettings(s: UltronSettings, remote: GlobalAiConfig) {
+        val forcedEngine = VoiceEngineProvider.entries.firstOrNull {
+            it.id == remote.forceVoiceEngine
+        }
+        val effectiveEngine = if (remote.forceVoiceEngine != "AUTO" && forcedEngine != null) {
+            forcedEngine
+        } else {
+            s.voiceEngineProvider
+        }
+        val remoteActor = GeminiVoiceActor.entries.firstOrNull {
+            it.voiceName.equals(remote.defaultGeminiVoice, ignoreCase = true)
+        }
+        val effectiveActor = if (remote.forceVoiceEngine != "AUTO" && remoteActor != null) {
+            remoteActor
+        } else {
+            s.geminiVoiceActor
+        }
+        val effectivePrompt = remote.voiceStyleDirective.trim().ifBlank { s.voiceStylePrompt }
+
+        deepVocal.updateWarpSettings(
+            enabled = s.voiceWarpEnabled,
+            intensity = s.voiceWarpIntensity,
+            langMode = s.voiceLanguageMode,
+            tone = s.voiceToneProfile,
+            engineProvider = effectiveEngine,
+            geminiActor = effectiveActor,
+            stylePrompt = effectivePrompt,
+            voiceId = s.elevenLabsVoiceId
+        )
     }
 
     fun setHudMode(mode: HudMode) {
@@ -304,6 +369,16 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
         val command = rawInput.trim()
         if (command.isBlank()) return
 
+        val remote = _remoteAiConfig.value
+        val isAdmin = _isAdminUser.value
+        if (!isAdmin && !remote.aiEnabled) {
+            _chatAiState.value = ChatAiState.Error(
+                remote.maintenanceMessage.ifBlank { "Ultron AI is temporarily paused by Admin." }
+            )
+            showBanner(remote.maintenanceMessage.ifBlank { "AI paused by Admin." })
+            return
+        }
+
         viewModelScope.launch {
             detectAndApplyIntentTriggers(command)
 
@@ -345,9 +420,9 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
             _chatAiState.value = ChatAiState.Loading
             val currentSettings = settings.value
 
-            // Autonomous Full Phone Control interception when enabled
+            // Autonomous Full Phone Control interception when enabled & permitted by Admin
             var executedPhoneContext = ""
-            if (currentSettings.fullPhoneControlEnabled) {
+            if (currentSettings.fullPhoneControlEnabled && (isAdmin || remote.allowPhoneControl)) {
                 val plan: PhoneActionPlan? = try {
                     PhoneCommandFastParser.tryFastParse(command) ?: run {
                         if (currentSettings.intelligenceProvider == IntelligenceProvider.AUTO_CLOUD) {
@@ -424,8 +499,10 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
                         historyPairs = recentHistory,
                         cerebroContext = cerebroContext,
                         telemetrySummary = telemetrySummary,
-                        godMode = currentSettings.godModeEnabled,
+                        godMode = currentSettings.godModeEnabled && (isAdmin || remote.allowGodMode),
                         hudMode = _activeHudMode.value,
+                        voiceLanguageMode = currentSettings.voiceLanguageMode,
+                        remoteConfig = remote,
                         onChunk = { partial ->
                             _chatAiState.value = ChatAiState.Streaming(partial)
                         }
@@ -457,7 +534,7 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Command inference failed", e)
-                _chatAiState.value = ChatAiState.Error(e.localizedMessage ?: "Neural inference failed.")
+                _chatAiState.value = ChatAiState.Error(aiRepo.formatExceptionDetails(e))
             }
         }
     }
@@ -697,6 +774,17 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun executeGodModeTask(preset: GodModePreset? = null) {
+        val remote = _remoteAiConfig.value
+        val isAdmin = _isAdminUser.value
+        if (!isAdmin && !remote.aiEnabled) {
+            _godModeAiState.value = GodModeAiState.Error(remote.maintenanceMessage.ifBlank { "AI paused by Admin." })
+            return
+        }
+        if (!isAdmin && !remote.allowGodMode) {
+            _godModeAiState.value = GodModeAiState.Error("Coding God Mode is disabled by Admin policy.")
+            return
+        }
+
         val basePrompt = _godModePrompt.value.trim()
         val instruction = when {
             preset != null && basePrompt.isNotBlank() -> "${preset.promptPrefix}$basePrompt"
@@ -718,7 +806,8 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
                     instruction = instruction,
                     currentCode = _godModeCode.value,
                     targetLanguage = _godModeLanguage.value.label,
-                    attachedImage = _godModeAttachment.value
+                    attachedImage = _godModeAttachment.value,
+                    remoteConfig = remote
                 )
                 _godModeCode.value = result.code
                 _godModeAiState.value = GodModeAiState.Success(result)
@@ -930,6 +1019,78 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefs.setVoiceWarpIntensity(intensity) }
     }
 
+    fun setVoiceLanguageMode(mode: VoiceLanguageMode) {
+        viewModelScope.launch {
+            prefs.setVoiceLanguageMode(mode)
+            showBanner("Voice language set to ${mode.label}.")
+        }
+    }
+
+    fun setVoiceToneProfile(profile: VoiceToneProfile) {
+        viewModelScope.launch {
+            prefs.setVoiceToneProfile(profile)
+            showBanner("Vocal tone switched to ${profile.label}.")
+        }
+    }
+
+    val isElevenLabsKeyConfigured: Boolean
+        get() = deepVocal.isElevenLabsKeyConfigured()
+
+    val elevenLabsKeyDiagnostic: String
+        get() = deepVocal.elevenLabsKeyDiagnostic()
+
+    val lastVoiceStatus: StateFlow<String?> = deepVocal.lastVoiceStatus
+
+    fun setVoiceEngineProvider(provider: VoiceEngineProvider) {
+        viewModelScope.launch {
+            prefs.setVoiceEngineProvider(provider)
+            showBanner("Voice engine switched to ${provider.label}.")
+        }
+    }
+
+    fun setGeminiVoiceActor(actor: GeminiVoiceActor) {
+        viewModelScope.launch {
+            prefs.setGeminiVoiceActor(actor)
+            showBanner("Gemini voice set to ${actor.label}.")
+        }
+    }
+
+    fun setVoiceStylePrompt(stylePrompt: String) {
+        viewModelScope.launch {
+            prefs.setVoiceStylePrompt(stylePrompt)
+            showBanner("Gemini voice style direction updated.")
+        }
+    }
+
+    fun setElevenLabsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setElevenLabsEnabled(enabled)
+            showBanner(
+                if (enabled) {
+                    if (isElevenLabsKeyConfigured) {
+                        "ElevenLabs Neural Voiceover ON (Voice: ${settings.value.elevenLabsVoiceId})."
+                    } else {
+                        elevenLabsKeyDiagnostic
+                    }
+                } else {
+                    "Switched to Gemini Neural AI voice."
+                }
+            )
+        }
+    }
+
+    fun setElevenLabsVoiceId(voiceId: String) {
+        viewModelScope.launch {
+            val clean = voiceId.trim().ifBlank { UltronPreferences.DEFAULT_ELEVENLABS_VOICE_ID }
+            prefs.setElevenLabsVoiceId(clean)
+            showBanner("ElevenLabs Voice ID set to $clean.")
+        }
+    }
+
+    fun testVoiceSample(hindi: Boolean) {
+        deepVocal.testVoiceSample(hindiSample = hindi)
+    }
+
     fun setAutoSpeak(enabled: Boolean) {
         viewModelScope.launch { prefs.setAutoSpeakReplies(enabled) }
     }
@@ -949,6 +1110,10 @@ class UltronViewModel(application: Application) : AndroidViewModel(application) 
     // --- Full Phone Control Mode Actions ---
 
     fun setFullPhoneControlEnabled(enabled: Boolean) {
+        if (enabled && !_isAdminUser.value && !_remoteAiConfig.value.allowPhoneControl) {
+            showBanner("Full Phone Control is disabled by Admin.")
+            return
+        }
         viewModelScope.launch {
             prefs.setFullPhoneControlEnabled(enabled)
             if (enabled) {

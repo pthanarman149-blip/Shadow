@@ -342,6 +342,17 @@ private fun LivingCharacterAvatar(
             .testTag("ultron_human_character"),
         contentAlignment = Alignment.BottomCenter
     ) {
+        // Smooth animated purple portal & reactive lightning stage behind the character
+        AnimatedGifLayer(
+            resId = if (isSpeaking || isThinking || listenFocus > 0.1f) {
+                R.raw.ultron_portal_lightning
+            } else {
+                R.raw.ultron_portal_ambient
+            },
+            targetAlpha = 0.78f,
+            modifier = Modifier.fillMaxSize()
+        )
+
         // Backlit holographic halo & gauges BEHIND the character silhouette
         Canvas(modifier = Modifier.fillMaxSize()) {
             val minDim = size.minDimension
@@ -433,8 +444,11 @@ private fun LivingCharacterAvatar(
                 .padding(top = 2.dp)
                 .aspectRatio(1199f / 1312f, matchHeightConstraintsFirst = true)
                 .graphicsLayer {
+                    cameraDistance = 12f * density
                     scaleX = dynamicScale
                     scaleY = dynamicScale + (breathPhase * 0.008f)
+                    rotationY = swayPhase * 7.5f
+                    rotationX = ((breathPhase - 0.5f) * 4.5f) + (speechEnergy * 4.0f)
                     rotationZ = dynamicTilt
                     translationX = swayPhase * 1.4.dp.toPx()
                     translationY = (-breathPhase * 2.2.dp.toPx()) + (speechEnergy * 1.2.dp.toPx())

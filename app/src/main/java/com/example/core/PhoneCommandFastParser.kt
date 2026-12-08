@@ -14,7 +14,22 @@ object PhoneCommandFastParser {
         val cmd = rawCommand.trim()
         val lower = cmd.lowercase()
 
-        // Only short-circuit unambiguous single-intent device commands; let complex/compound prompts go to AI planner.
+        // Smart Hinglish/English YouTube search (supports compound phrases like "YouTube kholo aur ... search karo")
+        if ("youtube" in lower && ("search" in lower || "play" in lower || "chalao" in lower || "baja" in lower)) {
+            val ytQuery = cmd
+                .replace(Regex("(?i)\\b(youtube|on youtube|youtube par|youtube pe|youtube mein|youtube me|kholo|open|karo|and|aur|search|play|chalao|bajao)\\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (ytQuery.isNotBlank()) {
+                return PhoneActionPlan(
+                    shouldReplyInChat = false,
+                    summaryForBoss = "Searching '$ytQuery' on YouTube, Boss.",
+                    actions = listOf(PlannedPhoneAction(PhoneActionType.YOUTUBE_SEARCH, target = ytQuery))
+                )
+            }
+        }
+
+        // Only short-circuit unambiguous single-intent device commands; let other complex/compound prompts go to AI planner.
         val isCompound = " and " in lower || " aur " in lower || "," in lower
         if (isCompound) return null
 

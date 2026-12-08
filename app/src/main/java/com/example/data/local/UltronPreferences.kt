@@ -11,8 +11,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.AppearanceConfig
 import com.example.domain.CentrepieceStyle
 import com.example.domain.GaugeStyle
+import com.example.domain.GeminiVoiceActor
 import com.example.domain.HudStylePreset
 import com.example.domain.IntelligenceProvider
+import com.example.domain.VoiceEngineProvider
+import com.example.domain.VoiceLanguageMode
+import com.example.domain.VoiceToneProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +25,13 @@ private val Context.ultronDataStore by preferencesDataStore(name = "ultron_prefe
 data class UltronSettings(
     val voiceWarpEnabled: Boolean = true,
     val voiceWarpIntensity: Float = 0.55f,
+    val voiceLanguageMode: VoiceLanguageMode = VoiceLanguageMode.AUTO,
+    val voiceToneProfile: VoiceToneProfile = VoiceToneProfile.HUMAN_NATURAL,
+    val voiceEngineProvider: VoiceEngineProvider = VoiceEngineProvider.GEMINI_TTS,
+    val geminiVoiceActor: GeminiVoiceActor = GeminiVoiceActor.CHARON,
+    val voiceStylePrompt: String = "",
+    val elevenLabsEnabled: Boolean = false,
+    val elevenLabsVoiceId: String = UltronPreferences.DEFAULT_ELEVENLABS_VOICE_ID,
     val autoSpeakReplies: Boolean = true,
     val godModeEnabled: Boolean = false,
     val minorityGestureEnabled: Boolean = false,
@@ -36,9 +47,20 @@ data class UltronSettings(
 )
 
 class UltronPreferences(private val context: Context) {
+    companion object {
+        const val DEFAULT_ELEVENLABS_VOICE_ID = "TsHrPyMlNFuIYnbODF01"
+    }
+
     private object Keys {
         val VOICE_WARP_ENABLED = booleanPreferencesKey("voice_warp_enabled")
         val VOICE_WARP_INTENSITY = floatPreferencesKey("voice_warp_intensity")
+        val VOICE_LANGUAGE_MODE = stringPreferencesKey("voice_language_mode")
+        val VOICE_TONE_PROFILE = stringPreferencesKey("voice_tone_profile")
+        val VOICE_ENGINE_PROVIDER = stringPreferencesKey("voice_engine_provider")
+        val GEMINI_VOICE_ACTOR = stringPreferencesKey("gemini_voice_actor")
+        val VOICE_STYLE_PROMPT = stringPreferencesKey("voice_style_prompt")
+        val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val AUTO_SPEAK_REPLIES = booleanPreferencesKey("auto_speak_replies")
         val GOD_MODE_ENABLED = booleanPreferencesKey("god_mode_enabled")
         val MINORITY_GESTURE_ENABLED = booleanPreferencesKey("minority_gesture_enabled")
@@ -79,9 +101,33 @@ class UltronPreferences(private val context: Context) {
             it.id == prefs[Keys.GAUGE_STYLE]
         } ?: GaugeStyle.RINGS
 
+        val voiceLang = VoiceLanguageMode.entries.firstOrNull {
+            it.id == prefs[Keys.VOICE_LANGUAGE_MODE]
+        } ?: VoiceLanguageMode.AUTO
+
+        val voiceTone = VoiceToneProfile.entries.firstOrNull {
+            it.id == prefs[Keys.VOICE_TONE_PROFILE]
+        } ?: VoiceToneProfile.HUMAN_NATURAL
+
+        val voiceEngine = VoiceEngineProvider.entries.firstOrNull {
+            it.id == prefs[Keys.VOICE_ENGINE_PROVIDER]
+        } ?: VoiceEngineProvider.GEMINI_TTS
+
+        val geminiActor = GeminiVoiceActor.entries.firstOrNull {
+            it.voiceName == prefs[Keys.GEMINI_VOICE_ACTOR]
+        } ?: GeminiVoiceActor.CHARON
+
         UltronSettings(
             voiceWarpEnabled = prefs[Keys.VOICE_WARP_ENABLED] ?: true,
             voiceWarpIntensity = prefs[Keys.VOICE_WARP_INTENSITY] ?: 0.55f,
+            voiceLanguageMode = voiceLang,
+            voiceToneProfile = voiceTone,
+            voiceEngineProvider = voiceEngine,
+            geminiVoiceActor = geminiActor,
+            voiceStylePrompt = prefs[Keys.VOICE_STYLE_PROMPT] ?: "",
+            elevenLabsEnabled = voiceEngine == VoiceEngineProvider.ELEVENLABS,
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID]?.ifBlank { DEFAULT_ELEVENLABS_VOICE_ID }
+                ?: DEFAULT_ELEVENLABS_VOICE_ID,
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK_REPLIES] ?: true,
             godModeEnabled = prefs[Keys.GOD_MODE_ENABLED] ?: false,
             minorityGestureEnabled = prefs[Keys.MINORITY_GESTURE_ENABLED] ?: false,
@@ -113,6 +159,46 @@ class UltronPreferences(private val context: Context) {
 
     suspend fun setVoiceWarpIntensity(intensity: Float) {
         context.ultronDataStore.edit { it[Keys.VOICE_WARP_INTENSITY] = intensity.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setVoiceLanguageMode(mode: VoiceLanguageMode) {
+        context.ultronDataStore.edit { it[Keys.VOICE_LANGUAGE_MODE] = mode.id }
+    }
+
+    suspend fun setVoiceToneProfile(profile: VoiceToneProfile) {
+        context.ultronDataStore.edit { it[Keys.VOICE_TONE_PROFILE] = profile.id }
+    }
+
+    suspend fun setVoiceEngineProvider(provider: VoiceEngineProvider) {
+        context.ultronDataStore.edit {
+            it[Keys.VOICE_ENGINE_PROVIDER] = provider.id
+            it[Keys.ELEVENLABS_ENABLED] = provider == VoiceEngineProvider.ELEVENLABS
+        }
+    }
+
+    suspend fun setGeminiVoiceActor(actor: GeminiVoiceActor) {
+        context.ultronDataStore.edit { it[Keys.GEMINI_VOICE_ACTOR] = actor.voiceName }
+    }
+
+    suspend fun setVoiceStylePrompt(stylePrompt: String) {
+        context.ultronDataStore.edit { it[Keys.VOICE_STYLE_PROMPT] = stylePrompt.trim() }
+    }
+
+    suspend fun setElevenLabsEnabled(enabled: Boolean) {
+        context.ultronDataStore.edit {
+            it[Keys.ELEVENLABS_ENABLED] = enabled
+            it[Keys.VOICE_ENGINE_PROVIDER] = if (enabled) {
+                VoiceEngineProvider.ELEVENLABS.id
+            } else {
+                VoiceEngineProvider.GEMINI_TTS.id
+            }
+        }
+    }
+
+    suspend fun setElevenLabsVoiceId(voiceId: String) {
+        context.ultronDataStore.edit {
+            it[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim().ifBlank { DEFAULT_ELEVENLABS_VOICE_ID }
+        }
     }
 
     suspend fun setAutoSpeakReplies(enabled: Boolean) {

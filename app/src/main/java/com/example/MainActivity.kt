@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -35,14 +34,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -54,18 +57,24 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.configureAppCheck
+import com.example.data.local.LocalAuthRepository
+import com.example.data.local.LocalAuthSession
 import com.example.domain.HudMode
+import com.example.domain.VoiceLanguageMode
 import com.example.ui.UltronViewModel
 import com.example.ui.components.MenuDestination
+import com.example.ui.components.Ultron3dSplashOverlay
 import com.example.ui.components.UltronMenuSheet
 import com.example.ui.screens.AppearanceScreen
 import com.example.ui.screens.CerebroScreen
 import com.example.ui.screens.CommandDeckScreen
+import com.example.ui.screens.GateLoadingScreen
 import com.example.ui.screens.GodModeScreen
 import com.example.ui.screens.HomeConsoleScreen
 import com.example.ui.screens.OfflineModelsScreen
 import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.SettingsHubScreen
+import com.example.ui.screens.UltronSignInScreen
 import com.example.ui.theme.UltronCrimson
 import com.example.ui.theme.UltronFrost
 import com.example.ui.theme.UltronSteel
@@ -73,6 +82,7 @@ import com.example.ui.theme.UltronSurface
 import com.example.ui.theme.UltronSurfaceElevated
 import com.example.ui.theme.UltronTheme
 import com.example.ui.theme.UltronVoid
+import kotlinx.coroutines.launch
 
 const val ROUTE_HUD = "hud_console"
 const val ROUTE_GOD_MODE = "god_mode"
@@ -95,7 +105,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Mandatory Firebase App Check initialization before Compose UI or ViewModels
+        // Initialize Firebase App Check for Firebase AI Logic (Gemini chat & TTS)
         configureAppCheck(this, intent)
 
         enableEdgeToEdge(
@@ -104,27 +114,65 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            val viewModel: UltronViewModel = viewModel()
-            val settings by viewModel.settings.collectAsStateWithLifecycle()
-            val targetBrightness by viewModel.windowBrightness.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val localAuthRepo = remember(context) { LocalAuthRepository(context.applicationContext) }
+            val session by localAuthRepo.sessionFlow.collectAsStateWithLifecycle(initialValue = LocalAuthSession.Loading)
+            var showOpening3dSplash by rememberSaveable { mutableStateOf(true) }
 
-            LaunchedEffect(targetBrightness) {
-                if (targetBrightness in 0.05f..1.0f) {
-                    val lp = window.attributes
-                    lp.screenBrightness = targetBrightness
-                    window.attributes = lp
+            UltronTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (val current = session) {
+                        LocalAuthSession.Loading -> GateLoadingScreen()
+                        is LocalAuthSession.SignedOut -> UltronSignInScreen(
+                            authRepository = localAuthRepo,
+                            hasExistingAccounts = current.hasExistingAccounts
+                        )
+                        is LocalAuthSession.SignedIn -> {
+                            val account = current.account
+                            key(account.username) {
+                                val ultronViewModel: UltronViewModel = viewModel(key = account.username)
+                                val settings by ultronViewModel.settings.collectAsStateWithLifecycle()
+                                val targetBrightness by ultronViewModel.windowBrightness.collectAsStateWithLifecycle()
+
+                                LaunchedEffect(targetBrightness) {
+                                    if (targetBrightness in 0.05f..1.0f) {
+                                        val lp = window.attributes
+                                        lp.screenBrightness = targetBrightness
+                                        window.attributes = lp
+                                    }
+                                }
+
+                                UltronTheme(appearance = settings.appearance) {
+                                    UltronRootApp(
+                                        viewModel = ultronViewModel,
+                                        accountIdentity = "@${account.username} • ${account.email}",
+                                        onSignOut = {
+                                            scope.launch { localAuthRepo.signOut() }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showOpening3dSplash) {
+                        Ultron3dSplashOverlay(
+                            onFinished = { showOpening3dSplash = false }
+                        )
+                    }
                 }
-            }
-
-            UltronTheme(appearance = settings.appearance) {
-                UltronRootApp(viewModel = viewModel)
             }
         }
     }
 }
 
 @Composable
-private fun UltronRootApp(viewModel: UltronViewModel) {
+private fun UltronRootApp(
+    viewModel: UltronViewModel,
+    accountIdentity: String,
+    onSignOut: () -> Unit
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HUD
@@ -166,6 +214,7 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
     val isAccessibilityConnected by viewModel.isAccessibilityConnected.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val phoneActionLogs by viewModel.phoneActionLogs.collectAsStateWithLifecycle()
+    val lastVoiceStatus by viewModel.lastVoiceStatus.collectAsStateWithLifecycle()
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showDocsDialog by remember { mutableStateOf(false) }
@@ -284,7 +333,13 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
                                 if (isListening) {
                                     viewModel.voiceRecognizer.stopListening()
                                 } else {
+                                    val langTag = when (settings.voiceLanguageMode) {
+                                        VoiceLanguageMode.HINDI -> "hi-IN"
+                                        VoiceLanguageMode.ENGLISH -> "en-US"
+                                        VoiceLanguageMode.AUTO -> "en-IN"
+                                    }
                                     viewModel.voiceRecognizer.startListening(
+                                        languageTag = langTag,
                                         onFinalResult = { spoken -> viewModel.sendCommand(spoken) },
                                         onError = { err -> viewModel.showBanner(err) }
                                     )
@@ -358,6 +413,9 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
                             cyberScanState = cyberScanState,
                             hasProximitySensor = viewModel.minoritySensors.hasProximitySensor,
                             hasAccelerometer = viewModel.minoritySensors.hasAccelerometer,
+                            isElevenLabsKeyConfigured = viewModel.isElevenLabsKeyConfigured,
+                            elevenLabsKeyDiagnostic = viewModel.elevenLabsKeyDiagnostic,
+                            lastVoiceStatus = lastVoiceStatus,
                             onSynthesizeTool = viewModel::synthesizePrometheusTool,
                             onRunSynthesizedTool = { tool, arg ->
                                 viewModel.executeSynthesizedTool(tool, arg)
@@ -369,6 +427,11 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
                             onSaveIotConfig = viewModel::saveHomeAssistantConfig,
                             onToggleVoiceWarp = viewModel::setVoiceWarpEnabled,
                             onWarpIntensityChange = viewModel::setVoiceWarpIntensity,
+                            onSetVoiceLanguageMode = viewModel::setVoiceLanguageMode,
+                            onSetVoiceToneProfile = viewModel::setVoiceToneProfile,
+                            onSetVoiceEngineProvider = viewModel::setVoiceEngineProvider,
+                            onSetGeminiVoiceActor = viewModel::setGeminiVoiceActor,
+                            onTestVoiceSample = viewModel::testVoiceSample,
                             onToggleAutoSpeak = viewModel::setAutoSpeak,
                             onPlaySoundEffect = viewModel.deepVocal::playEffect,
                             onToggleMinoritySensors = viewModel::setMinorityArmed,
@@ -403,11 +466,23 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
                         SettingsHubScreen(
                             settings = settings,
                             downloadedModelCount = downloadedModels.size,
+                            isElevenLabsKeyConfigured = viewModel.isElevenLabsKeyConfigured,
+                            elevenLabsKeyDiagnostic = viewModel.elevenLabsKeyDiagnostic,
+                            lastVoiceStatus = lastVoiceStatus,
+                            isAdmin = false,
+                            onOpenAdminPanel = {},
                             onOpenOfflineModels = { navController.navigate(ROUTE_OFFLINE_MODELS) },
                             onOpenAppearance = { navController.navigate(ROUTE_APPEARANCE) },
                             onSetIntelligenceProvider = viewModel::setIntelligenceProvider,
                             onToggleVoiceWarp = viewModel::setVoiceWarpEnabled,
                             onWarpIntensityChange = viewModel::setVoiceWarpIntensity,
+                            onSetVoiceLanguageMode = viewModel::setVoiceLanguageMode,
+                            onSetVoiceToneProfile = viewModel::setVoiceToneProfile,
+                            onSetVoiceEngineProvider = viewModel::setVoiceEngineProvider,
+                            onSetGeminiVoiceActor = viewModel::setGeminiVoiceActor,
+                            onSetVoiceStylePrompt = viewModel::setVoiceStylePrompt,
+                            onSetElevenLabsVoiceId = viewModel::setElevenLabsVoiceId,
+                            onTestVoiceSample = viewModel::testVoiceSample,
                             onToggleAutoSpeak = viewModel::setAutoSpeak,
                             onToggleMinoritySensors = viewModel::setMinorityArmed,
                             onOpenPhoneControl = { navController.navigate(ROUTE_PHONE_CONTROL) },
@@ -472,6 +547,9 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
     if (showMenuSheet) {
         UltronMenuSheet(
             accentColor = accentColor,
+            isAdmin = false,
+            userEmail = accountIdentity,
+            activeAccessCode = "",
             spokenRepliesEnabled = settings.autoSpeakReplies,
             onToggleSpokenReplies = viewModel::setAutoSpeak,
             onNavigate = { dest ->
@@ -488,6 +566,8 @@ private fun UltronRootApp(viewModel: UltronViewModel) {
                     MenuDestination.APPEARANCE -> navController.navigate(ROUTE_APPEARANCE)
                     MenuDestination.SETTINGS -> navController.navigate(ROUTE_SETTINGS)
                     MenuDestination.OFFLINE_MODELS -> navController.navigate(ROUTE_OFFLINE_MODELS)
+                    MenuDestination.ADMIN_PANEL -> Unit
+                    MenuDestination.SIGN_OUT -> onSignOut()
                     MenuDestination.EDIT_TOP_BAR -> {
                         val toggled = !settings.showTelemetryInTopBar
                         viewModel.setShowTelemetryInTopBar(toggled)

@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "UserAccessProfile": {
+      "title": "UserAccessProfile",
+      "description": "Maps a Google-authenticated user to their claimed one-time Unique Access ID and revocation status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "accessCode": {
+          "type": "string",
+          "description": "Unique Access ID claimed by this user or ADMIN_OWNER for the bootstrapped admin."
+        },
+        "accessGranted": {
+          "type": "boolean",
+          "description": "Whether this user currently has active permission to use Ultron AI."
+        },
+        "deviceInfo": {
+          "type": "string",
+          "description": "Manufacturer and model summary of the claiming device."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp() when access was claimed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp() on profile updates."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "accessCode",
+        "accessGranted",
+        "deviceInfo",
+        "claimedAt",
+        "updatedAt"
+      ]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "One-time Unique Access ID issued by the Admin for first-time app activation.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Uppercase unique access code matching document ID."
+        },
+        "label": {
+          "type": "string",
+          "description": "Optional admin label identifying the intended recipient."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this access ID is currently active (not revoked)."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Admin UID who generated this code."
+        },
+        "claimedByUid": {
+          "type": "string",
+          "description": "UID of the user who claimed this code, or empty string if unclaimed."
+        },
+        "claimedByEmail": {
+          "type": "string",
+          "description": "Email of the claiming user, or empty string if unclaimed."
+        },
+        "claimedDevice": {
+          "type": "string",
+          "description": "Device model string of the claiming user, or empty string if unclaimed."
+        },
+        "expiresAtMillis": {
+          "type": "integer",
+          "description": "Optional UTC expiration timestamp in milliseconds (0 = never expires)."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when claimed (omitted until claimed)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp() at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "active",
+        "createdByUid",
+        "claimedByUid",
+        "claimedByEmail",
+        "claimedDevice",
+        "expiresAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlobalAiConfig": {
+      "title": "GlobalAiConfig",
+      "description": "Remote Admin configuration controlling Ultron AI availability, master system prompt, model selection, capability locks, and default voice.",
+      "type": "object",
+      "properties": {
+        "aiEnabled": {
+          "type": "boolean",
+          "description": "Master kill-switch controlling whether AI inference is enabled for standard users."
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "description": "Message displayed to users when aiEnabled is false."
+        },
+        "systemPromptOverride": {
+          "type": "string",
+          "description": "Custom Admin system prompt/directives injected into or replacing Ultron base instructions."
+        },
+        "replaceDefaultPersona": {
+          "type": "boolean",
+          "description": "If true, systemPromptOverride replaces the default Ultron persona; otherwise it is appended."
+        },
+        "defaultModel": {
+          "type": "string",
+          "enum": [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite"
+          ],
+          "description": "Primary Gemini cloud model configured by Admin."
+        },
+        "allowGodMode": {
+          "type": "boolean",
+          "description": "Whether Coding God Mode is permitted for standard users."
+        },
+        "allowPhoneControl": {
+          "type": "boolean",
+          "description": "Whether Full Phone Control Mode is permitted for standard users."
+        },
+        "forceVoiceEngine": {
+          "type": "string",
+          "enum": [
+            "AUTO",
+            "GEMINI_TTS",
+            "ELEVENLABS",
+            "DEVICE_TTS"
+          ],
+          "description": "Optional Admin voice engine override (AUTO allows user selection)."
+        },
+        "defaultGeminiVoice": {
+          "type": "string",
+          "enum": [
+            "Charon",
+            "Fenrir",
+            "Orus",
+            "Puck",
+            "Umbriel",
+            "Kore",
+            "Zephyr"
+          ],
+          "description": "Default Gemini Neural TTS character voice."
+        },
+        "voiceStyleDirective": {
+          "type": "string",
+          "description": "Admin remote voice delivery direction prompt."
+        },
+        "welcomeBanner": {
+          "type": "string",
+          "description": "Broadcast banner message displayed in the HUD console."
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "description": "Admin email that last updated global configuration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "aiEnabled",
+        "maintenanceMessage",
+        "systemPromptOverride",
+        "replaceDefaultPersona",
+        "defaultModel",
+        "allowGodMode",
+        "allowPhoneControl",
+        "forceVoiceEngine",
+        "defaultGeminiVoice",
+        "voiceStyleDirective",
+        "welcomeBanner",
+        "updatedByEmail",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccessProfile"
+      },
+      "description": "Authenticated user access activation profile and bound Unique ID."
+    },
+    "/access_codes/{codeId}": {
+      "schema": {
+        "$ref": "#/entities/AccessCode"
+      },
+      "description": "Unique Access IDs created by Admin and claimed once by users."
+    },
+    "/ai_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalAiConfig"
+      },
+      "description": "Remote AI behavior and capability configuration managed by Admin (configId = 'global')."
+    }
+  }
+}

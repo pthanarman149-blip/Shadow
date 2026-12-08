@@ -61,7 +61,11 @@ import androidx.compose.ui.unit.dp
 import com.example.core.SoundEffect
 import com.example.data.local.SynthesizedToolEntity
 import com.example.data.local.UltronSettings
+import com.example.domain.GeminiVoiceActor
 import com.example.domain.PhoneTelemetry
+import com.example.domain.VoiceEngineProvider
+import com.example.domain.VoiceLanguageMode
+import com.example.domain.VoiceToneProfile
 import com.example.ui.CyberScanState
 import com.example.ui.ToolSynthState
 import com.example.ui.theme.UltronAmber
@@ -87,6 +91,9 @@ fun CommandDeckScreen(
     cyberScanState: CyberScanState,
     hasProximitySensor: Boolean,
     hasAccelerometer: Boolean,
+    isElevenLabsKeyConfigured: Boolean,
+    elevenLabsKeyDiagnostic: String,
+    lastVoiceStatus: String?,
     onSynthesizeTool: (String) -> Unit,
     onRunSynthesizedTool: (SynthesizedToolEntity, String) -> Unit,
     onDeleteTool: (Long) -> Unit,
@@ -95,6 +102,11 @@ fun CommandDeckScreen(
     onSaveIotConfig: (String, String) -> Unit,
     onToggleVoiceWarp: (Boolean) -> Unit,
     onWarpIntensityChange: (Float) -> Unit,
+    onSetVoiceLanguageMode: (VoiceLanguageMode) -> Unit,
+    onSetVoiceToneProfile: (VoiceToneProfile) -> Unit,
+    onSetVoiceEngineProvider: (VoiceEngineProvider) -> Unit,
+    onSetGeminiVoiceActor: (GeminiVoiceActor) -> Unit,
+    onTestVoiceSample: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onPlaySoundEffect: (SoundEffect) -> Unit,
     onToggleMinoritySensors: (Boolean) -> Unit,
@@ -426,6 +438,53 @@ fun CommandDeckScreen(
                     colors = SwitchDefaults.colors(checkedTrackColor = UltronCyan)
                 )
             }
+            if (!lastVoiceStatus.isNullOrBlank()) {
+                Text(
+                    text = lastVoiceStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = UltronCyan
+                )
+            }
+            Text("Voice Engine", style = MaterialTheme.typography.labelSmall, color = UltronSteel)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VoiceEngineProvider.entries.forEach { engine ->
+                    val selected = settings.voiceEngineProvider == engine
+                    AssistChip(
+                        onClick = { onSetVoiceEngineProvider(engine) },
+                        label = { Text(engine.label, color = if (selected) UltronVoid else UltronFrost) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = if (selected) UltronEmerald else UltronSurfaceElevated
+                        )
+                    )
+                }
+            }
+            if (settings.voiceEngineProvider == VoiceEngineProvider.GEMINI_TTS) {
+                Text("Gemini AI Voice Character", style = MaterialTheme.typography.labelSmall, color = UltronSteel)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GeminiVoiceActor.entries.forEach { actor ->
+                        val selected = settings.geminiVoiceActor == actor
+                        AssistChip(
+                            onClick = { onSetGeminiVoiceActor(actor) },
+                            label = { Text(actor.voiceName, color = if (selected) UltronVoid else UltronFrost) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (selected) UltronViolet else UltronSurfaceElevated
+                            )
+                        )
+                    }
+                }
+            } else if (settings.voiceEngineProvider == VoiceEngineProvider.ELEVENLABS) {
+                Text(
+                    text = elevenLabsKeyDiagnostic,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isElevenLabsKeyConfigured) UltronEmerald else UltronAmber
+                )
+            }
             Text(
                 text = "Comb-Filter & Bass Saturation Intensity: ${(settings.voiceWarpIntensity * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
@@ -439,10 +498,52 @@ fun CommandDeckScreen(
                     activeTrackColor = UltronViolet
                 )
             )
+            Text("Hindi & English Voice Mode", style = MaterialTheme.typography.labelSmall, color = UltronSteel)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                VoiceLanguageMode.entries.forEach { mode ->
+                    val selected = settings.voiceLanguageMode == mode
+                    AssistChip(
+                        onClick = { onSetVoiceLanguageMode(mode) },
+                        label = { Text(mode.label, color = if (selected) UltronVoid else UltronFrost) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = if (selected) UltronViolet else UltronSurfaceElevated
+                        )
+                    )
+                }
+            }
+            Text("Voice Style", style = MaterialTheme.typography.labelSmall, color = UltronSteel)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VoiceToneProfile.entries.forEach { tone ->
+                    val selected = settings.voiceToneProfile == tone
+                    AssistChip(
+                        onClick = { onSetVoiceToneProfile(tone) },
+                        label = { Text(tone.label, color = if (selected) UltronVoid else UltronFrost) },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = if (selected) UltronCyan else UltronSurfaceElevated
+                        )
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AssistChip(
+                    onClick = { onTestVoiceSample(true) },
+                    label = { Text("Test Hindi Voice", color = UltronFrost) },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = UltronSurfaceElevated)
+                )
+                AssistChip(
+                    onClick = { onTestVoiceSample(false) },
+                    label = { Text("Test English Voice", color = UltronFrost) },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = UltronSurfaceElevated)
+                )
                 listOf(
                     SoundEffect.CHASSIS_TEST to "Test Chassis",
                     SoundEffect.REPULSOR_CHARGE to "Repulsor",

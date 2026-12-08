@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -67,13 +68,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -86,6 +87,7 @@ import com.example.domain.IntelligenceProvider
 import com.example.domain.PhoneTelemetry
 import com.example.domain.WorkspacePreset
 import com.example.ui.ChatAiState
+import com.example.ui.components.AnimatedGifLayer
 import com.example.ui.components.UltronHudHeader
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.UltronAmber
@@ -97,6 +99,7 @@ import com.example.ui.theme.UltronFrost
 import com.example.ui.theme.UltronSteel
 import com.example.ui.theme.UltronSurface
 import com.example.ui.theme.UltronSurfaceElevated
+import com.example.ui.theme.UltronViolet
 import com.example.ui.theme.UltronVoid
 
 @Composable
@@ -155,15 +158,61 @@ fun HomeConsoleScreen(
         }
     }
 
+    val isEnergySurge = isSpeaking || isListening ||
+        chatAiState is ChatAiState.Loading ||
+        chatAiState is ChatAiState.Streaming
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Image(
-            painter = painterResource(id = R.drawable.img_hud_backdrop_1796662979593),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        // Animated purple holographic portal stage behind the bottom/center console
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.16f)
-        )
+                .fillMaxWidth()
+                .height(320.dp)
+                .align(Alignment.BottomCenter)
+        ) {
+            AnimatedGifLayer(
+                resId = if (isEnergySurge) R.raw.ultron_portal_lightning else R.raw.ultron_portal_ambient,
+                targetAlpha = if (messages.isEmpty()) 0.42f else 0.28f,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                UltronVoid,
+                                Color.Transparent,
+                                UltronVoid.copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.14f),
+                        UltronCrimson.copy(alpha = 0.06f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.2f),
+                    radius = size.maxDimension * 0.72f
+                )
+            )
+            val center = Offset(size.width * 0.5f, size.height * 0.24f)
+            val radii = listOf(0.22f, 0.38f, 0.54f)
+            radii.forEach { factor ->
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.08f),
+                    radius = size.minDimension * factor,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -597,30 +646,76 @@ private fun EmptyUltronConsole(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.Center
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "AWAITING DIRECTIVE, BOSS",
-            style = MaterialTheme.typography.titleLarge,
-            color = accentColor
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Speak via microphone or tap a tactical directive below:",
-            style = MaterialTheme.typography.bodyMedium,
-            color = UltronSteel
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        // Inside-opening glowing purple holographic lightning stage
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(150.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF040308))
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            UltronViolet.copy(alpha = 0.65f),
+                            accentColor.copy(alpha = 0.55f),
+                            UltronViolet.copy(alpha = 0.65f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(18.dp)
+                )
+                .testTag("opening_portal_stage")
+        ) {
+            AnimatedGifLayer(
+                resId = R.raw.ultron_portal_lightning,
+                targetAlpha = 0.94f,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.38f),
+                                Color.Transparent,
+                                Color(0xFF06040D).copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "AWAITING DIRECTIVE, BOSS",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = UltronFrost,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Speak via mic or launch a tactical directive",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UltronSteel
+                )
+            }
+        }
+
         starters.forEachIndexed { idx, prompt ->
             Card(
                 onClick = { onQuickPrompt(prompt) },
-                colors = CardDefaults.cardColors(containerColor = UltronSurface.copy(alpha = 0.92f)),
+                colors = CardDefaults.cardColors(containerColor = UltronSurface.copy(alpha = 0.88f)),
                 border = BorderStroke(1.dp, UltronBorder),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
                     .testTag("starter_prompt_$idx")
             ) {
                 Text(

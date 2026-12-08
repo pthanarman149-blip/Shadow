@@ -248,3 +248,41 @@ data class InstalledAppEntry(
     val packageName: String
 )
 
+enum class VoiceLanguageMode(val id: String, val label: String) {
+    AUTO("AUTO", "Auto (Hindi + English)"),
+    HINDI("HINDI", "Hindi (HI-IN)"),
+    ENGLISH("ENGLISH", "English (EN)")
+}
+
+enum class VoiceToneProfile(
+    val id: String,
+    val label: String,
+    val pitch: Float,
+    val speechRate: Float
+) {
+    HUMAN_NATURAL("HUMAN_NATURAL", "Human Calm", 0.94f, 1.0f),
+    ANIME_SHARP("ANIME_SHARP", "Shadow / Anime", 0.85f, 0.96f),
+    DEEP_CINEMATIC("DEEP_CINEMATIC", "Deep Boss", 0.72f, 0.91f)
+}
+
+enum class VoiceEngineProvider(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    GEMINI_TTS("GEMINI_TTS", "Gemini Neural AI", "gemini-3.1-flash-tts-preview • Hindi & English, No API key"),
+    ELEVENLABS("ELEVENLABS", "ElevenLabs", "Voice ID TsHrPyMlNFuIYnbODF01 (Needs sk_... key in Secrets)"),
+    DEVICE_TTS("DEVICE_TTS", "Offline Device", "Built-in Android TextToSpeech fallback")
+}
+
+enum class GeminiVoiceActor(val voiceName: String, val label: String) {
+    CHARON("Charon", "Charon (Calm Deep Male)"),
+    FENRIR("Fenrir", "Fenrir (Bold Anime Leader)"),
+    ORUS("Orus", "Orus (Firm Tactical Male)"),
+    PUCK("Puck", "Puck (Natural Expressive)"),
+    UMBRIEL("Umbriel", "Umbriel (Smooth Low Male)"),
+    KORE("Kore", "Kore (Clear Natural Female)"),
+    ZEPHYR("Zephyr", "Zephyr (Bright Neutral)")
+}
+
+

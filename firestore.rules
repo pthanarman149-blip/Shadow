@@ -1,0 +1,210 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email != null &&
+             request.auth.token.email == 'pthanarman149@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeFormat(code) {
+      return code is string &&
+             code.size() >= 4 &&
+             code.size() <= 32 &&
+             code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserAccess(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             isValidCodeFormat(data.accessCode) &&
+             data.accessGranted is bool &&
+             data.deviceInfo is string && data.deviceInfo.size() <= 120 &&
+             data.claimedAt is timestamp && data.claimedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAccessCode(data, codeId) {
+      return data.code is string && data.code == codeId && isValidCodeFormat(data.code) &&
+             data.label is string && data.label.size() <= 80 &&
+             data.active is bool &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.claimedByUid is string && data.claimedByUid.size() <= 128 &&
+             data.claimedByEmail is string && data.claimedByEmail.size() <= 160 &&
+             data.claimedDevice is string && data.claimedDevice.size() <= 120 &&
+             data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
+             (!('claimedAt' in data) || (data.claimedAt is timestamp && data.claimedAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiConfig(data) {
+      return data.aiEnabled is bool &&
+             data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300 &&
+             data.systemPromptOverride is string && data.systemPromptOverride.size() <= 4000 &&
+             data.replaceDefaultPersona is bool &&
+             data.defaultModel in ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'] &&
+             data.allowGodMode is bool &&
+             data.allowPhoneControl is bool &&
+             data.forceVoiceEngine in ['AUTO', 'GEMINI_TTS', 'ELEVENLABS', 'DEVICE_TTS'] &&
+             data.defaultGeminiVoice in ['Charon', 'Fenrir', 'Orus', 'Puck', 'Umbriel', 'Kore', 'Zephyr'] &&
+             data.voiceStyleDirective is string && data.voiceStyleDirective.size() <= 300 &&
+             data.welcomeBanner is string && data.welcomeBanner.size() <= 200 &&
+             data.updatedByEmail is string && data.updatedByEmail.size() <= 160 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. User Access Profiles (/users/{userId})
+    match /users/{userId} {
+      // PII Protection: only the owner or verified Admin may read a user profile
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserAccess(incoming()) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'accessCode', 'accessGranted', 'deviceInfo', 'claimedAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'accessCode', 'accessGranted', 'deviceInfo', 'claimedAt', 'updatedAt']) &&
+                       (
+                         (isAdmin() && incoming().accessCode == 'ADMIN_OWNER' && incoming().accessGranted == true) ||
+                         (
+                           incoming().accessGranted == true &&
+                           incoming().accessCode != 'ADMIN_OWNER' &&
+                           existsAfter(/databases/$(database)/documents/access_codes/$(incoming().accessCode)) &&
+                           getAfter(/databases/$(database)/documents/access_codes/$(incoming().accessCode)).data.claimedByUid == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/access_codes/$(incoming().accessCode)).data.active == true
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccess(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().claimedAt == existing().claimedAt &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['accessGranted', 'accessCode', 'displayName', 'deviceInfo', 'updatedAt'])
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           incoming().email == existing().email &&
+                           incoming().accessCode == existing().accessCode &&
+                           incoming().accessGranted == existing().accessGranted &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'deviceInfo', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 5. Unique Access Codes (/access_codes/{codeId})
+    match /access_codes/{codeId} {
+      // Exact code lookup allowed for signed-in users validating a typed code; listing strictly Admin-only
+      allow get: if isSignedIn() && isValidId(codeId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(codeId) &&
+                       isValidAccessCode(incoming(), codeId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().claimedByUid == '' &&
+                       incoming().claimedByEmail == '' &&
+                       incoming().claimedDevice == '' &&
+                       !('claimedAt' in incoming()) &&
+                       incoming().keys().hasAll(['code', 'label', 'active', 'createdByUid', 'claimedByUid', 'claimedByEmail', 'claimedDevice', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'label', 'active', 'createdByUid', 'claimedByUid', 'claimedByEmail', 'claimedDevice', 'expiresAtMillis', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(codeId) &&
+                       isValidAccessCode(incoming(), codeId) &&
+                       incoming().code == existing().code &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'claimedByUid', 'claimedByEmail', 'claimedDevice', 'expiresAtMillis', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().active == true &&
+                           existing().claimedByUid == '' &&
+                           (existing().expiresAtMillis == 0 || request.time.toMillis() <= existing().expiresAtMillis) &&
+                           incoming().label == existing().label &&
+                           incoming().active == existing().active &&
+                           incoming().expiresAtMillis == existing().expiresAtMillis &&
+                           incoming().claimedByUid == request.auth.uid &&
+                           incoming().claimedByEmail == (request.auth.token.email != null ? request.auth.token.email : '') &&
+                           incoming().claimedAt is timestamp && incoming().claimedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'claimedByEmail', 'claimedDevice', 'claimedAt', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(codeId);
+    }
+
+    // 6. Global AI Remote Configuration (/ai_config/{configId})
+    match /ai_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       configId == 'global' &&
+                       isValidAiConfig(incoming()) &&
+                       incoming().keys().hasAll([
+                         'aiEnabled', 'maintenanceMessage', 'systemPromptOverride', 'replaceDefaultPersona',
+                         'defaultModel', 'allowGodMode', 'allowPhoneControl', 'forceVoiceEngine',
+                         'defaultGeminiVoice', 'voiceStyleDirective', 'welcomeBanner', 'updatedByEmail', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'aiEnabled', 'maintenanceMessage', 'systemPromptOverride', 'replaceDefaultPersona',
+                         'defaultModel', 'allowGodMode', 'allowPhoneControl', 'forceVoiceEngine',
+                         'defaultGeminiVoice', 'voiceStyleDirective', 'welcomeBanner', 'updatedByEmail', 'updatedAt'
+                       ]);
+
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       configId == 'global' &&
+                       isValidAiConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'aiEnabled', 'maintenanceMessage', 'systemPromptOverride', 'replaceDefaultPersona',
+                         'defaultModel', 'allowGodMode', 'allowPhoneControl', 'forceVoiceEngine',
+                         'defaultGeminiVoice', 'voiceStyleDirective', 'welcomeBanner', 'updatedByEmail', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+  }
+}

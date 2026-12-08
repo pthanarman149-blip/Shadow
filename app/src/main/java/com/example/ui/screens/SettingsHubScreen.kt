@@ -36,10 +36,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -62,7 +66,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UltronSettings
+import com.example.domain.GeminiVoiceActor
 import com.example.domain.IntelligenceProvider
+import com.example.domain.VoiceEngineProvider
+import com.example.domain.VoiceLanguageMode
+import com.example.domain.VoiceToneProfile
 import com.example.ui.theme.UltronAmber
 import com.example.ui.theme.UltronBorder
 import com.example.ui.theme.UltronCrimson
@@ -76,11 +84,23 @@ import com.example.ui.theme.UltronVoid
 fun SettingsHubScreen(
     settings: UltronSettings,
     downloadedModelCount: Int,
+    isElevenLabsKeyConfigured: Boolean,
+    elevenLabsKeyDiagnostic: String,
+    lastVoiceStatus: String?,
+    isAdmin: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     onOpenOfflineModels: () -> Unit,
     onOpenAppearance: () -> Unit,
     onSetIntelligenceProvider: (IntelligenceProvider) -> Unit,
     onToggleVoiceWarp: (Boolean) -> Unit,
     onWarpIntensityChange: (Float) -> Unit,
+    onSetVoiceLanguageMode: (VoiceLanguageMode) -> Unit,
+    onSetVoiceToneProfile: (VoiceToneProfile) -> Unit,
+    onSetVoiceEngineProvider: (VoiceEngineProvider) -> Unit,
+    onSetGeminiVoiceActor: (GeminiVoiceActor) -> Unit,
+    onSetVoiceStylePrompt: (String) -> Unit,
+    onSetElevenLabsVoiceId: (String) -> Unit,
+    onTestVoiceSample: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onToggleMinoritySensors: (Boolean) -> Unit,
     onOpenPhoneControl: () -> Unit,
@@ -153,12 +173,22 @@ fun SettingsHubScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                if (q.isEmpty() || "voice" in q || "wake" in q || "dsp" in q) {
+                if (q.isEmpty() || "voice" in q || "wake" in q || "dsp" in q || "hindi" in q || "english" in q || "eleven" in q || "gemini" in q) {
+                    val voiceStatus = when (settings.voiceEngineProvider) {
+                        VoiceEngineProvider.GEMINI_TTS -> "Gemini (${settings.geminiVoiceActor.voiceName})"
+                        VoiceEngineProvider.ELEVENLABS -> "11Labs (${settings.elevenLabsVoiceId.take(8)}…)"
+                        VoiceEngineProvider.DEVICE_TTS -> "${settings.voiceLanguageMode.id} • Offline"
+                    }
+                    val dotColor = if (settings.voiceEngineProvider == VoiceEngineProvider.ELEVENLABS && !isElevenLabsKeyConfigured) {
+                        UltronAmber
+                    } else {
+                        accent
+                    }
                     SettingsRowItem(
                         icon = Icons.Default.VolumeUp,
                         title = "Voice",
-                        statusDot = if (settings.minorityGestureEnabled || settings.voiceWarpEnabled) accent else UltronAmber,
-                        statusText = if (settings.minorityGestureEnabled) "Wake sensor on" else "DSP warp ${(settings.voiceWarpIntensity * 100).toInt()}%",
+                        statusDot = dotColor,
+                        statusText = voiceStatus,
                         onClick = { showVoiceDialog = true },
                         testTag = "settings_row_voice"
                     )
@@ -209,6 +239,18 @@ fun SettingsHubScreen(
                         statusText = settings.appearance.themePreset.label,
                         onClick = onOpenAppearance,
                         testTag = "settings_row_interface"
+                    )
+                }
+
+                if (isAdmin && (q.isEmpty() || "admin" in q || "id" in q || "control" in q)) {
+                    HorizontalDivider(color = UltronBorder.copy(alpha = 0.5f))
+                    SettingsRowItem(
+                        icon = Icons.Default.Settings,
+                        title = "Admin Panel (Unique IDs & AI)",
+                        statusDot = UltronAmber,
+                        statusText = "Owner",
+                        onClick = onOpenAdminPanel,
+                        testTag = "settings_row_admin_panel"
                     )
                 }
             }
@@ -295,12 +337,17 @@ fun SettingsHubScreen(
     }
 
     if (showVoiceDialog) {
+        var voiceIdInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
+        var stylePromptInput by remember(settings.voiceStylePrompt) { mutableStateOf(settings.voiceStylePrompt) }
         AlertDialog(
             onDismissRequest = { showVoiceDialog = false },
             containerColor = UltronSurfaceElevated,
-            title = { Text("Voice & Deep-Vocal DSP", color = UltronFrost) },
+            title = { Text("Neural & Bilingual Voice Studio", color = UltronFrost) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -309,24 +356,186 @@ fun SettingsHubScreen(
                         Text("Spoken replies", color = UltronFrost)
                         Switch(checked = settings.autoSpeakReplies, onCheckedChange = onToggleAutoSpeak)
                     }
+
+                    if (!lastVoiceStatus.isNullOrBlank()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = UltronVoid),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = lastVoiceStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Text("Voice Engine", style = MaterialTheme.typography.labelLarge, color = accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VoiceEngineProvider.entries.forEach { engine ->
+                            FilterChip(
+                                selected = settings.voiceEngineProvider == engine,
+                                onClick = { onSetVoiceEngineProvider(engine) },
+                                label = {
+                                    Column {
+                                        Text(engine.label, fontWeight = FontWeight.SemiBold)
+                                        Text(engine.subtitle, style = MaterialTheme.typography.labelSmall, color = UltronSteel)
+                                    }
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = UltronFrost
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    if (settings.voiceEngineProvider == VoiceEngineProvider.GEMINI_TTS) {
+                        Text("Gemini AI Voice Character", style = MaterialTheme.typography.labelLarge, color = accent)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GeminiVoiceActor.entries.forEach { actor ->
+                                FilterChip(
+                                    selected = settings.geminiVoiceActor == actor,
+                                    onClick = { onSetGeminiVoiceActor(actor) },
+                                    label = { Text(actor.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent.copy(alpha = 0.22f),
+                                        selectedLabelColor = UltronFrost
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = stylePromptInput,
+                            onValueChange = { stylePromptInput = it },
+                            label = { Text("Custom Voice Direction (optional)", color = UltronSteel) },
+                            placeholder = { Text("e.g. Deep calm anime king voice, natural Hindi", color = UltronSteel) },
+                            singleLine = true,
+                            trailingIcon = {
+                                TextButton(onClick = { onSetVoiceStylePrompt(stylePromptInput) }) {
+                                    Text("Set", color = accent)
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = UltronVoid,
+                                unfocusedContainerColor = UltronVoid,
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = UltronBorder,
+                                focusedTextColor = UltronFrost,
+                                unfocusedTextColor = UltronFrost
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_gemini_style_input")
+                        )
+                    }
+
+                    if (settings.voiceEngineProvider == VoiceEngineProvider.ELEVENLABS) {
+                        Text(
+                            text = elevenLabsKeyDiagnostic,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isElevenLabsKeyConfigured) accent else UltronAmber
+                        )
+                        OutlinedTextField(
+                            value = voiceIdInput,
+                            onValueChange = { voiceIdInput = it },
+                            label = { Text("ElevenLabs Voice ID", color = UltronSteel) },
+                            singleLine = true,
+                            trailingIcon = {
+                                TextButton(onClick = { onSetElevenLabsVoiceId(voiceIdInput) }) {
+                                    Text("Apply", color = accent)
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = UltronVoid,
+                                unfocusedContainerColor = UltronVoid,
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = UltronBorder,
+                                focusedTextColor = UltronFrost,
+                                unfocusedTextColor = UltronFrost
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_elevenlabs_voice_id_input")
+                        )
+                    }
+
+                    Text("Language (Hindi / English)", style = MaterialTheme.typography.labelLarge, color = accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VoiceLanguageMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.voiceLanguageMode == mode,
+                                onClick = { onSetVoiceLanguageMode(mode) },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = UltronFrost
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Text("Voice Style", style = MaterialTheme.typography.labelLarge, color = accent)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VoiceToneProfile.entries.forEach { tone ->
+                            FilterChip(
+                                selected = settings.voiceToneProfile == tone,
+                                onClick = { onSetVoiceToneProfile(tone) },
+                                label = { Text(tone.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accent.copy(alpha = 0.22f),
+                                    selectedLabelColor = UltronFrost
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Robotic DSP warp", color = UltronFrost)
+                        Text("Vocal pitch tuning", color = UltronFrost)
                         Switch(checked = settings.voiceWarpEnabled, onCheckedChange = onToggleVoiceWarp)
                     }
-                    Text("Warp intensity: ${(settings.voiceWarpIntensity * 100).toInt()}%", color = UltronSteel)
                     Slider(
                         value = settings.voiceWarpIntensity,
                         onValueChange = onWarpIntensityChange,
                         colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onTestVoiceSample(true) },
+                            border = BorderStroke(1.dp, accent),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Test Hindi", color = UltronFrost)
+                        }
+                        OutlinedButton(
+                            onClick = { onTestVoiceSample(false) },
+                            border = BorderStroke(1.dp, accent),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Test English", color = UltronFrost)
+                        }
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showVoiceDialog = false }) {
+                TextButton(onClick = {
+                    if (voiceIdInput.trim() != settings.elevenLabsVoiceId) {
+                        onSetElevenLabsVoiceId(voiceIdInput)
+                    }
+                    if (stylePromptInput.trim() != settings.voiceStylePrompt) {
+                        onSetVoiceStylePrompt(stylePromptInput)
+                    }
+                    showVoiceDialog = false
+                }) {
                     Text("Done", color = accent)
                 }
             }
